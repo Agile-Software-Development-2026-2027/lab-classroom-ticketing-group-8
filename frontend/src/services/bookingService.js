@@ -777,11 +777,8 @@ export async function approveBookingRequest(requestId) {
       endTime: bookingData.endTime,
       classroomName: classroomData?.name,
     });
-  } catch (err) {
-    console.error(
-      "Errore nel rifiuto automatico delle richieste sovrapposte:",
-      err
-    );
+  } catch {
+    // Non interrompere l'approvazione principale se il rifiuto automatico fallisce
   }
 }
 
@@ -888,22 +885,14 @@ export async function getProfessorBookingRequests(professorId) {
           }
         }
       }
-      let status = data.status || "PENDING";
-      let reason = data.rejectionReason;
-
-      if (status === "PENDING" && isBookingRequestExpired(data)) {
-        status = "REJECTED";
-        reason = reason || AUTO_REJECT_REASON_EXPIRED;
-      }
-
       return {
         id: docSnapshot.id,
         classroom,
         date: data.date || "",
         startTime: formatTime(data.startsAt || data.startTime),
         endTime: formatTime(data.endsAt || data.endTime),
-        status,
-        reason,
+        status: data.status || "PENDING",
+        reason: data.rejectionReason,
         startsAt: data.startsAt || null,
         endsAt: data.endsAt || null,
       };

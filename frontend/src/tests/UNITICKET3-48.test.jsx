@@ -439,8 +439,8 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
   });
 
   describe("Visualizzazione Docente (getProfessorBookingRequests & ProfessorBookingList)", () => {
-    it("getProfessorBookingRequests restituisce le richieste scadute come REJECTED con motivazione", async () => {
-      const pastPending = {
+    it("getProfessorBookingRequests restituisce le richieste rifiutate con la motivazione di rifiuto automatico", async () => {
+      const autoRejected = {
         id: "prof-req-expired",
         classroom: { id: "aula-1" },
         date: "2020-01-01",
@@ -448,11 +448,12 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
         endTime: "11:00",
         startsAt: new Date("2020-01-01T09:00:00.000Z"),
         endsAt: new Date("2020-01-01T11:00:00.000Z"),
-        status: "PENDING",
+        status: "REJECTED",
+        rejectionReason: AUTO_REJECT_REASON_EXPIRED,
       };
 
       mockGetDocs.mockResolvedValue({
-        docs: [{ id: pastPending.id, data: () => pastPending }],
+        docs: [{ id: autoRejected.id, data: () => autoRejected }],
       });
       mockGetDoc.mockResolvedValue({ exists: () => false });
 
