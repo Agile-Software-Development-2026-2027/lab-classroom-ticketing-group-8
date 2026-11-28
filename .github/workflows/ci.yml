@@ -564,6 +564,50 @@ jobs:
             --project demo-uniticket52 \
             "cd frontend && npm run test -- src/tests/UNITICKET3-52.rules.test.js"
 
+  auto_reject_expired_bookings_frontend:
+    name: Story 48 - Auto Reject Expired Bookings Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Run Story 48 frontend tests
+        working-directory: frontend
+        run: npm run test -- src/tests/UNITICKET3-48.test.jsx
+
+  auto_reject_expired_bookings_firestore:
+    name: Story 48 - Auto Reject Expired Bookings Firestore Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Run Story 48 Firestore tests
+        env:
+          REQUIRE_FIRESTORE_RULES: "1"
+        run: |
+          npx --yes firebase-tools emulators:exec \
+            --only firestore \
+            --project demo-uniticket48 \
+            "cd frontend && npm run test -- src/tests/UNITICKET3-48.rules.test.js"
 
   test:
     needs:
@@ -594,6 +638,8 @@ jobs:
       - story43_firestore
       - story52_frontend
       - story52_firestore
+      - auto_reject_expired_bookings_frontend
+      - auto_reject_expired_bookings_firestore
 
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -628,3 +674,5 @@ jobs:
           test "${{ needs.story43_firestore.result }}" = "success"
           test "${{ needs.story52_frontend.result }}" = "success"
           test "${{ needs.story52_firestore.result }}" = "success"
+          test "${{ needs.auto_reject_expired_bookings_frontend.result }}" = "success"
+          test "${{ needs.auto_reject_expired_bookings_firestore.result }}" = "success"
