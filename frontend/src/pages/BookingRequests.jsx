@@ -8,6 +8,7 @@ import {
   approveBookingRequest,
   rejectBookingRequest,
   isBookingOverlapping,
+  AUTO_REJECT_REASON_CONFLICT,
 } from "../services/bookingService";
 import "./BookingRequests.css";
 
@@ -102,19 +103,48 @@ export default function BookingRequests() {
         setRequestToRejectId(null);
       }
 
-      setRequests((currentRequests) =>
-        statusFilter === "PENDING"
-          ? currentRequests.filter((request) => request.id !== requestId)
-          : currentRequests.map((request) =>
-              request.id === requestId
-                ? {
-                    ...request,
-                    status: action === "approve" ? "APPROVED" : "REJECTED",
-                    ...(action === "reject" ? { rejectionReason: reason } : {}),
-                  }
-                : request
-            )
-      );
+      setRequests((currentRequests) => {
+        if (action === "approve") {
+          const approved = currentRequests.find((request) => request.id === requestId);
+          if (statusFilter === "PENDING") {
+            return currentRequests.filter(
+              (request) =>
+                request.id !== requestId &&
+                !(approved && isBookingOverlapping(approved, request))
+            );
+          } else {
+            return currentRequests.map((request) => {
+              if (request.id === requestId) {
+                return { ...request, status: "APPROVED" };
+              }
+              if (
+                request.status === "PENDING" &&
+                approved &&
+                isBookingOverlapping(approved, request)
+              ) {
+                return {
+                  ...request,
+                  status: "REJECTED",
+                  rejectionReason: AUTO_REJECT_REASON_CONFLICT,
+                };
+              }
+              return request;
+            });
+          }
+        } else {
+          return statusFilter === "PENDING"
+            ? currentRequests.filter((request) => request.id !== requestId)
+            : currentRequests.map((request) =>
+                request.id === requestId
+                  ? {
+                      ...request,
+                      status: "REJECTED",
+                      rejectionReason: reason,
+                    }
+                  : request
+              );
+        }
+      });
 
       setSuccess(
         action === "approve"

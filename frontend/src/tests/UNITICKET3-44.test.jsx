@@ -86,6 +86,7 @@ const professorSession = {
 
 describe("UNITICKET3-44 - Blocco richieste su aule già prenotate", () => {
   const targetDate = getFutureDate(5);
+  const targetDateDMY = targetDate.split("-").reverse().join("-");
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -184,7 +185,7 @@ describe("UNITICKET3-44 - Blocco richieste su aule già prenotate", () => {
         endTime: "11:30",
       })
     ).rejects.toThrow(
-      `Richiesta rifiutata: l'aula è già prenotata il ${targetDate} nella fascia oraria 10:30-12:30.`
+      `Richiesta rifiutata: l'aula è già prenotata il ${targetDateDMY} nella fascia oraria 10:30-12:30.`
     );
 
     expect(mockAddDoc).not.toHaveBeenCalled();
@@ -236,7 +237,7 @@ describe("UNITICKET3-44 - Blocco richieste su aule già prenotate", () => {
         endTime: "13:00",
       })
     ).rejects.toThrow(
-      `Richiesta rifiutata: l'aula è già prenotata il ${targetDate} nelle fasce orarie 09:30-10:30, 11:30-12:30.`
+      `Richiesta rifiutata: l'aula è già prenotata il ${targetDateDMY} nelle fasce orarie 09:30-10:30, 11:30-12:30.`
     );
 
     expect(mockAddDoc).not.toHaveBeenCalled();
@@ -280,7 +281,7 @@ describe("UNITICKET3-44 - Blocco richieste su aule già prenotate", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(
-      `Richiesta rifiutata: l'aula è già prenotata il ${targetDate} nella fascia oraria 10:00-12:00.`
+      `Richiesta rifiutata: l'aula è già prenotata il ${targetDateDMY} nella fascia oraria 10:00-12:00.`
     );
 
     await waitFor(() => {

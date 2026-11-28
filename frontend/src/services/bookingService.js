@@ -11,6 +11,7 @@ import {
   runTransaction,
   serverTimestamp,
   deleteDoc,
+  updateDoc,
 } from "firebase/firestore";
 import { db } from "../firebase/client";
 import { sendEmailService } from "./emailService";
@@ -33,6 +34,15 @@ function formatTime(val) {
     });
   }
   return String(val);
+}
+
+export function formatDateToDMY(dateStr) {
+  if (!dateStr || typeof dateStr !== "string") return dateStr;
+  const parts = dateStr.split("-");
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return dateStr;
 }
 
 function toMinutes(time) {
@@ -97,6 +107,283 @@ export function isBookingOverlapping(bookingA, bookingB) {
   const endB = toMinutes(formatTime(rawEndB));
 
   return startA < endB && endA > startB;
+}
+
+export const AUTO_REJECT_REASON_CONFLICT =
+  "Rifiutata automaticamente: aula già assegnata a un'altra prenotazione approvata.";
+
+export const AUTO_REJECT_REASON_EXPIRED =
+  "Rifiutata automaticamente: termine massimo per l'approvazione scaduto.";
+
+async function updateBookingStatusToRejected(bookingRef, reason) {
+  if (typeof updateDoc === "function") {
+    await updateDoc(bookingRef, {
+      status: "REJECTED",
+      rejectionReason: reason,
+    });
+  } else if (typeof runTransaction === "function") {
+    await runTransaction(db, async (transaction) => {
+      transaction.update(bookingRef, {
+        status: "REJECTED",
+        rejectionReason: reason,
+      });
+    });
+  }
+}
+
+export function getBookingExpirationTime(booking, config = {}) {
+  if (!booking) return null;
+
+  if (booking.expiresAt) {
+    return typeof booking.expiresAt.toDate === "function"
+      ? booking.expiresAt.toDate()
+      : new Date(booking.expiresAt);
+  }
+  if (booking.expirationTime) {
+    return typeof booking.expirationTime.toDate === "function"
+      ? booking.expirationTime.toDate()
+      : new Date(booking.expirationTime);
+  }
+  if (config.expirationTime) {
+    return config.expirationTime instanceof Date
+      ? config.expirationTime
+      : new Date(config.expirationTime);
+  }
+
+  let startDate = null;
+  if (booking.startsAt?.toDate) {
+    startDate = booking.startsAt.toDate();
+  } else if (booking.startsAt instanceof Date) {
+    startDate = booking.startsAt;
+  } else if (typeof booking.startsAt === "number") {
+    startDate = new Date(booking.startsAt);
+  } else if (booking.date && (booking.startsAt || booking.startTime)) {
+    const timeStr = formatTime(booking.startsAt || booking.startTime);
+    try {
+      startDate = toRomeDate(booking.date, timeStr);
+    } catch {
+      startDate = new Date(`${booking.date}T${timeStr}:00`);
+    }
+  }
+
+  if (!startDate) return null;
+
+  if (config.leadTimeMinutes != null) {
+    return new Date(startDate.getTime() - config.leadTimeMinutes * 60 * 1000);
+  }
+  if (config.leadTimeHours != null) {
+    return new Date(startDate.getTime() - config.leadTimeHours * 3600 * 1000);
+  }
+
+  return startDate;
+}
+
+export function isBookingRequestExpired(booking, options = {}) {
+  if (!booking) return false;
+
+  const status = (booking.status || "PENDING").toUpperCase();
+  if (status !== "PENDING") {
+    return false;
+  }
+
+  const expirationDate = getBookingExpirationTime(booking, options);
+  if (!expirationDate) return false;
+
+  const nowMs =
+    options.now instanceof Date
+      ? options.now.getTime()
+      : options.now
+      ? new Date(options.now).getTime()
+      : Date.now();
+
+  return nowMs >= expirationDate.getTime();
+}
+
+export async function rejectOverlappingPendingRequests(
+  approvedBooking,
+  reason = AUTO_REJECT_REASON_CONFLICT
+) {
+  if (!approvedBooking) return [];
+
+  const classroomRef =
+    typeof approvedBooking.classroom === "string"
+      ? doc(db, "classrooms", approvedBooking.classroom)
+      : approvedBooking.classroom;
+
+  if (!classroomRef) return [];
+
+  const requestsColl = collection(db, "bookingRequest");
+  const q = approvedBooking.date
+    ? query(
+        requestsColl,
+        where("classroom", "==", classroomRef),
+        where("date", "==", approvedBooking.date),
+        where("status", "==", "PENDING")
+      )
+    : query(
+        requestsColl,
+        where("classroom", "==", classroomRef),
+        where("status", "==", "PENDING")
+      );
+
+  const snapshot = await getDocs(q);
+  const docs = snapshot?.docs || [];
+
+  const rejectedRequests = [];
+
+  for (const docSnap of docs) {
+    if (docSnap.id === approvedBooking.id) continue;
+    const data = typeof docSnap.data === "function" ? docSnap.data() : docSnap;
+
+    // Requests already approved or rejected remain unchanged
+    if ((data.status || "PENDING").toUpperCase() !== "PENDING") {
+      continue;
+    }
+
+    const candidate = { id: docSnap.id, ...data };
+    if (isBookingOverlapping(approvedBooking, candidate)) {
+      const targetRef = doc(db, "bookingRequest", docSnap.id);
+      await updateBookingStatusToRejected(targetRef, reason);
+
+      rejectedRequests.push({
+        id: docSnap.id,
+        ...data,
+        status: "REJECTED",
+        rejectionReason: reason,
+      });
+
+      try {
+        if (data.professor && typeof sendEmailService === "function") {
+          const profSnap = await getDoc(
+            typeof data.professor === "string"
+              ? doc(db, "users", data.professor)
+              : data.professor
+          );
+          const profData = profSnap?.exists?.() ? profSnap.data() : null;
+          if (profData?.contactEmail) {
+            const classroomName =
+              approvedBooking.classroomName ||
+              (typeof approvedBooking.classroom === "string"
+                ? approvedBooking.classroom
+                : approvedBooking.classroom?.id || "Aula");
+            await sendEmailService(
+              import.meta.env?.VITE_EMAILJS_TEMPLATE_REJECTION_ID,
+              data.professorName || profData.displayName || "Docente",
+              classroomName,
+              data.date,
+              formatTime(data.startsAt || data.startTime),
+              formatTime(data.endsAt || data.endTime),
+              profData.contactEmail
+            );
+          }
+        }
+      } catch {
+        // Notification email errors should not abort rejection
+      }
+    }
+  }
+
+  return rejectedRequests;
+}
+
+export async function autoRejectExpiredBookingRequests(options = {}) {
+  const {
+    departmentId,
+    professorId,
+    now = new Date(),
+    reason = AUTO_REJECT_REASON_EXPIRED,
+    ...config
+  } = options;
+
+  const requestsColl = collection(db, "bookingRequest");
+  let q;
+
+  if (departmentId) {
+    const deptRef =
+      typeof departmentId === "string"
+        ? doc(db, "departments", departmentId)
+        : departmentId;
+    q = query(
+      requestsColl,
+      where("department", "==", deptRef),
+      where("status", "==", "PENDING")
+    );
+  } else if (professorId) {
+    const profRef =
+      typeof professorId === "string"
+        ? doc(db, "users", professorId)
+        : professorId;
+    q = query(
+      requestsColl,
+      where("professor", "==", profRef),
+      where("status", "==", "PENDING")
+    );
+  } else {
+    q = query(requestsColl, where("status", "==", "PENDING"));
+  }
+
+  const snapshot = await getDocs(q);
+  const docs = snapshot?.docs || [];
+
+  const rejectedRequests = [];
+
+  for (const docSnap of docs) {
+    const data = typeof docSnap.data === "function" ? docSnap.data() : docSnap;
+
+    // Requests already approved or rejected remain unchanged
+    if ((data.status || "PENDING").toUpperCase() !== "PENDING") {
+      continue;
+    }
+
+    if (isBookingRequestExpired(data, { now, ...config })) {
+      const targetRef = doc(db, "bookingRequest", docSnap.id);
+      await updateBookingStatusToRejected(targetRef, reason);
+
+      rejectedRequests.push({
+        id: docSnap.id,
+        ...data,
+        status: "REJECTED",
+        rejectionReason: reason,
+      });
+
+      try {
+        if (data.professor && typeof sendEmailService === "function") {
+          const profSnap = await getDoc(
+            typeof data.professor === "string"
+              ? doc(db, "users", data.professor)
+              : data.professor
+          );
+          const profData = profSnap?.exists?.() ? profSnap.data() : null;
+          if (profData?.contactEmail) {
+            let classroomName = "Aula";
+            if (data.classroom) {
+              const cSnap = await getDoc(
+                typeof data.classroom === "string"
+                  ? doc(db, "classrooms", data.classroom)
+                  : data.classroom
+              );
+              if (cSnap?.exists?.()) {
+                classroomName = cSnap.data().name || classroomName;
+              }
+            }
+            await sendEmailService(
+              import.meta.env?.VITE_EMAILJS_TEMPLATE_REJECTION_ID,
+              data.professorName || profData.displayName || "Docente",
+              classroomName,
+              data.date,
+              formatTime(data.startsAt || data.startTime),
+              formatTime(data.endsAt || data.endTime),
+              profData.contactEmail
+            );
+          }
+        }
+      } catch {
+        // Ignore email errors
+      }
+    }
+  }
+
+  return rejectedRequests;
 }
 
 function formatSlot(booking) {
@@ -262,6 +549,7 @@ export async function createBookingRequest(bookingData) {
   });
 
   if (conflicts.length > 0) {
+    const displayDate = formatDateToDMY(date);
     const occupiedSlots = [
       ...new Set(conflicts.map(formatSlot).filter(Boolean)),
     ];
@@ -271,11 +559,11 @@ export async function createBookingRequest(bookingData) {
           ? `nella fascia oraria ${occupiedSlots[0]}`
           : `nelle fasce orarie ${occupiedSlots.join(", ")}`;
       throw new Error(
-        `Richiesta rifiutata: l'aula è già prenotata il ${date} ${slotLabel}.`
+        `Richiesta rifiutata: l'aula è già prenotata il ${displayDate} ${slotLabel}.`
       );
     }
     throw new Error(
-      `Richiesta rifiutata: l'aula è già prenotata il ${date} nella fascia oraria richiesta.`
+      `Richiesta rifiutata: l'aula è già prenotata il ${displayDate} nella fascia oraria richiesta.`
     );
   }
 
@@ -299,6 +587,13 @@ export async function getDepartmentBookingRequests(departmentId, statusFilter = 
   if (!departmentId) {
     throw new Error("Dipartimento amministratore non assegnato.");
   }
+
+  try {
+    await autoRejectExpiredBookingRequests({ departmentId });
+  } catch {
+    // Failure in auto-reject background query should not break request retrieval
+  }
+
   const requestsCollection = collection(db, "bookingRequest");
   const deptRef = doc(db, "departments", departmentId);
 
@@ -469,7 +764,22 @@ export async function approveBookingRequest(requestId) {
     bookingData.date, 
     formatTime(bookingData.startsAt), 
     formatTime(bookingData.endsAt), 
-    professorData.contactEmail)
+    professorData.contactEmail);
+
+  try {
+    await rejectOverlappingPendingRequests({
+      id: requestId,
+      classroom: bookingData.classroom,
+      date: bookingData.date,
+      startsAt: bookingData.startsAt,
+      endsAt: bookingData.endsAt,
+      startTime: bookingData.startTime,
+      endTime: bookingData.endTime,
+      classroomName: classroomData?.name,
+    });
+  } catch {
+    // Non interrompere l'approvazione principale se il rifiuto automatico fallisce
+  }
 }
 
 export async function rejectBookingRequest(requestId, rejectReason) {
