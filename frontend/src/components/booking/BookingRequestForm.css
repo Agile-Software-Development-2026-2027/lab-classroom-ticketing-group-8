@@ -138,3 +138,9 @@
   margin-bottom: 16px;
   font-size: 0.9rem;
 }
+
+.recurrence-hint {
+  margin: 2px 0 0;
+  font-size: 0.85rem;
+  color: var(--ur-muted);
+}

@@ -308,7 +308,13 @@ service cloud.firestore {
         )
         && request.resource.data.professor ==
           /databases/$(database)/documents/users/$(request.auth.uid)
-        && request.resource.data.status == 'PENDING';
+        && (
+          request.resource.data.status == 'PENDING'
+          || (
+            request.resource.data.status == 'REJECTED'
+            && request.resource.data.rejectionReason.matches('^Richiesta rifiutata automaticamente:.*')
+          )
+        );
 
       // Regole amministrative delle prenotazioni esistenti.
       allow update: if isAdmin()
