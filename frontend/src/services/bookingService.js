@@ -70,6 +70,15 @@ function toRomeDate(date, time) {
   return new Date(utcGuess - offsetMinutes * 60000);
 }
 
+export function addDaysToDate(dateStr, days) {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const utcDate = new Date(Date.UTC(year, month - 1, day + days));
+  const nextYear = utcDate.getUTCFullYear();
+  const nextMonth = String(utcDate.getUTCMonth() + 1).padStart(2, "0");
+  const nextDay = String(utcDate.getUTCDate()).padStart(2, "0");
+  return `${nextYear}-${nextMonth}-${nextDay}`;
+}
+
 export function isBookingOverlapping(bookingA, bookingB) {
   if (!bookingA || !bookingB) return false;
 
@@ -583,6 +592,127 @@ export async function createBookingRequest(bookingData) {
   return docRef.id;
 }
 
+export const MAX_RECURRING_WEEKS = 15;
+
+function buildConflictRejectionReason(date, conflicts) {
+  const occupiedSlots = [
+    ...new Set(conflicts.map(formatSlot).filter(Boolean)),
+  ];
+  if (occupiedSlots.length > 0) {
+    const slotLabel =
+      occupiedSlots.length === 1
+        ? `nella fascia oraria ${occupiedSlots[0]}`
+        : `nelle fasce orarie ${occupiedSlots.join(", ")}`;
+    return `Richiesta rifiutata automaticamente: l'aula è già prenotata il ${date} ${slotLabel}.`;
+  }
+  return `Richiesta rifiutata automaticamente: l'aula è già prenotata il ${date} nella fascia oraria richiesta.`;
+}
+
+export async function createRecurringBookingRequests(bookingData) {
+  validateBookingData(bookingData);
+
+  const rawWeeks = bookingData.repeatWeeks ?? 1;
+  const repeatWeeks = Number(rawWeeks);
+  if (
+    !Number.isInteger(repeatWeeks) ||
+    repeatWeeks < 1 ||
+    repeatWeeks > MAX_RECURRING_WEEKS
+  ) {
+    throw new Error(
+      `Il numero di settimane deve essere un intero compreso tra 1 e ${MAX_RECURRING_WEEKS}.`
+    );
+  }
+
+  if (repeatWeeks === 1) {
+    const id = await createBookingRequest(bookingData);
+    return {
+      createdIds: [id],
+      pendingDates: [bookingData.date],
+      rejectedDates: [],
+    };
+  }
+
+  const {
+    date,
+    startTime,
+    endTime,
+    classroomId,
+    classroom,
+    departmentId,
+    department,
+    professorId,
+    professor,
+    professorName,
+  } = bookingData;
+
+  const resolvedClassroomId =
+    classroomId || (typeof classroom === "string" ? classroom : classroom?.id);
+  const resolvedDepartmentId =
+    departmentId || (typeof department === "string" ? department : department?.id);
+  const resolvedProfessorId =
+    professorId || (typeof professor === "string" ? professor : professor?.id);
+
+  const classroomRef = doc(db, "classrooms", resolvedClassroomId);
+  const departmentRef = doc(db, "departments", resolvedDepartmentId);
+  const professorRef = doc(db, "users", resolvedProfessorId);
+  const requestsCollection = collection(db, "bookingRequest");
+
+  const createdIds = [];
+  const pendingDates = [];
+  const rejectedDates = [];
+
+  for (let weekIndex = 0; weekIndex < repeatWeeks; weekIndex++) {
+    const occurrenceDate = addDaysToDate(date, weekIndex * 7);
+
+    const conflicts = await findOverlappingApprovedBookings({
+      classroomRef,
+      date: occurrenceDate,
+      candidateBooking: {
+        classroom: resolvedClassroomId,
+        date: occurrenceDate,
+        startTime,
+        endTime,
+      },
+    });
+
+    const startsAt = Timestamp.fromDate(toRomeDate(occurrenceDate, startTime));
+    const endsAt = Timestamp.fromDate(toRomeDate(occurrenceDate, endTime));
+
+    const newBooking = {
+      classroom: classroomRef,
+      date: occurrenceDate,
+      department: departmentRef,
+      endsAt,
+      professor: professorRef,
+      professorName: professorName || "Docente",
+      startsAt,
+      status: conflicts.length > 0 ? "REJECTED" : "PENDING",
+    };
+
+    if (conflicts.length > 0) {
+      newBooking.rejectionReason = buildConflictRejectionReason(
+        occurrenceDate,
+        conflicts
+      );
+    }
+
+    const docRef = await addDoc(requestsCollection, newBooking);
+    createdIds.push(docRef.id);
+
+    if (conflicts.length > 0) {
+      rejectedDates.push(occurrenceDate);
+    } else {
+      pendingDates.push(occurrenceDate);
+    }
+  }
+
+  return {
+    createdIds,
+    pendingDates,
+    rejectedDates,
+  };
+}
+
 export async function getDepartmentBookingRequests(departmentId, statusFilter = null) {
   if (!departmentId) {
     throw new Error("Dipartimento amministratore non assegnato.");
@@ -740,30 +870,30 @@ export async function approveBookingRequest(requestId) {
   // creiamo l'ogettto per inviare l'email dai dati ottenuti tramite ref e snapshot
   const bookingSnapshot = await getDoc(bookingRef);//fuori da callback bisogna usare getDoc
   if (!bookingSnapshot.exists()) {
-      throw new Error("Richiesta di prenotazione non trovata.");
+    throw new Error("Richiesta di prenotazione non trovata.");
   }
   const bookingData = bookingSnapshot.data();
 
   // RIFERIMENTO->SNAPSHOT->DATA, se avessi avuto l'id il ref si trovava con doc(db, nomeDocumento, id)
-  const professorSnapshot= await getDoc( bookingData.professor);
+  const professorSnapshot = await getDoc(bookingData.professor);
   if (!professorSnapshot.exists()) {
-      throw new Error("Professore non trovato.");
+    throw new Error("Professore non trovato.");
   }
-  const professorData=professorSnapshot.data();
+  const professorData = professorSnapshot.data();
 
-  const classroomSnapshot= await getDoc(bookingData.classroom);
+  const classroomSnapshot = await getDoc(bookingData.classroom);
   if (!classroomSnapshot.exists()) {
-      throw new Error("Aula non trovata.");
+    throw new Error("Aula non trovata.");
   }
 
-  const classroomData=classroomSnapshot.data();
+  const classroomData = classroomSnapshot.data();
 
   await sendEmailService(import.meta.env.VITE_EMAILJS_TEMPLATE_ACCEPTANCE_ID,
-    bookingData.professorName, 
-    classroomData.name, 
-    bookingData.date, 
-    formatTime(bookingData.startsAt), 
-    formatTime(bookingData.endsAt), 
+    bookingData.professorName,
+    classroomData.name,
+    bookingData.date,
+    formatTime(bookingData.startsAt),
+    formatTime(bookingData.endsAt),
     professorData.contactEmail);
 
   try {

@@ -2,12 +2,26 @@
 import { useState } from "react";
 
 import { useAuth } from "../../contexts/useAuth";
-import { createBookingRequest } from "../../services/bookingService";
+import {
+  createBookingRequest,
+  createRecurringBookingRequests,
+} from "../../services/bookingService";
 import useCalendarCatalog from "../../hooks/useCalendarCatalog";
 import useDepartmentAccessRequests from "../../hooks/useDepartmentAccessRequests";
 import { getAssignedDepartmentId } from "../../services/userService";
 
 import "./BookingRequestForm.css";
+
+const MAX_RECURRING_WEEKS_UI = 15;
+
+function addDaysToDatePreview(dateStr, days) {
+  const [year, month, day] = dateStr.split("-").map(Number);
+  const utcDate = new Date(Date.UTC(year, month - 1, day + days));
+  const nextYear = utcDate.getUTCFullYear();
+  const nextMonth = String(utcDate.getUTCMonth() + 1).padStart(2, "0");
+  const nextDay = String(utcDate.getUTCDate()).padStart(2, "0");
+  return `${nextYear}-${nextMonth}-${nextDay}`;
+}
 
 function getTomorrowDateString() {
   const tomorrow = new Date();
@@ -47,12 +61,18 @@ export default function BookingRequestForm() {
   const [date, setDate] = useState("");
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
+  const [repeatWeeks, setRepeatWeeks] = useState(1);
 
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const minDate = getTomorrowDateString();
+  const maxRecurringWeeks = MAX_RECURRING_WEEKS_UI;
+  const recurringEndDate =
+    repeatWeeks > 1 && date
+      ? addDaysToDatePreview(date, (repeatWeeks - 1) * 7)
+      : "";
 
   // Solo APPROVED concede accesso aggiuntivo.
   const approvedDepartmentIds = new Set(
@@ -139,24 +159,53 @@ export default function BookingRequestForm() {
         user.email ||
         "Docente";
 
-      await createBookingRequest({
-        departmentId: selectedDepartmentId,
-        classroomId: selectedClassroomId,
-        date,
-        startTime,
-        endTime,
-        professorId: user.uid,
-        professorName,
-      });
+      if (repeatWeeks === 1) {
+        await createBookingRequest({
+          departmentId: selectedDepartmentId,
+          classroomId: selectedClassroomId,
+          date,
+          startTime,
+          endTime,
+          professorId: user.uid,
+          professorName,
+        });
 
-      setSuccessMessage(
-        "Richiesta di prenotazione inviata con successo!"
-      );
+        setSuccessMessage(
+          "Richiesta di prenotazione inviata con successo!"
+        );
+      } else {
+        const { pendingDates, rejectedDates } =
+          await createRecurringBookingRequests({
+            departmentId: selectedDepartmentId,
+            classroomId: selectedClassroomId,
+            date,
+            startTime,
+            endTime,
+            professorId: user.uid,
+            professorName,
+            repeatWeeks,
+          });
+
+        if (rejectedDates.length === 0) {
+          setSuccessMessage(
+            `Richiesta ricorrente inviata con successo! Create ${pendingDates.length} richieste in attesa di approvazione.`
+          );
+        } else if (pendingDates.length === 0) {
+          setSuccessMessage(
+            `Tutte le ${rejectedDates.length} date richieste risultano già occupate e sono state registrate come rifiutate (${rejectedDates.join(", ")}).`
+          );
+        } else {
+          setSuccessMessage(
+            `Richiesta ricorrente completata: ${pendingDates.length} richieste inviate in attesa di approvazione, ${rejectedDates.length} rifiutate automaticamente per conflitto (${rejectedDates.join(", ")}).`
+          );
+        }
+      }
 
       setSelectedClassroomId("");
       setDate("");
       setStartTime("");
       setEndTime("");
+      setRepeatWeeks(1);
     } catch (error) {
       setErrorMessage(error.message);
     } finally {
@@ -332,6 +381,39 @@ export default function BookingRequestForm() {
               }
             />
           </div>
+        </div>
+
+        <div className="form-group">
+          <label htmlFor="repeatWeeks">
+            Ripetizione settimanale (opzionale)
+          </label>
+
+          <select
+            id="repeatWeeks"
+            value={repeatWeeks}
+            onChange={(event) =>
+              setRepeatWeeks(Number(event.target.value))
+            }
+          >
+            <option value={1}>
+              Nessuna ripetizione (1 settimana)
+            </option>
+
+            {Array.from(
+              { length: maxRecurringWeeks - 1 },
+              (_, index) => index + 2
+            ).map((weeks) => (
+              <option key={weeks} value={weeks}>
+                {weeks} settimane
+              </option>
+            ))}
+          </select>
+
+          {recurringEndDate && (
+            <p className="recurrence-hint">
+              Verranno create {repeatWeeks} richieste settimanali (dal {date} al {recurringEndDate}).
+            </p>
+          )}
         </div>
 
         <button
