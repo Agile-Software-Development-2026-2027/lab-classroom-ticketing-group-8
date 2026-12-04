@@ -15,6 +15,8 @@ import {
 } from "firebase/firestore";
 import { db } from "../firebase/client";
 import { sendEmailService } from "./emailService";
+import RejectionTemplate from "../data/RejectionTempate";
+import AcceptanceTemplate from "../data/AcceptanceTemplate" 
 
 function formatTime(val) {
   if (!val) return "";
@@ -867,6 +869,7 @@ export async function approveBookingRequest(requestId) {
       status: "APPROVED",
     });
   });
+  
   // creiamo l'ogettto per inviare l'email dai dati ottenuti tramite ref e snapshot
   const bookingSnapshot = await getDoc(bookingRef);//fuori da callback bisogna usare getDoc
   if (!bookingSnapshot.exists()) {
@@ -888,28 +891,16 @@ export async function approveBookingRequest(requestId) {
 
   const classroomData = classroomSnapshot.data();
 
-  await sendEmailService(import.meta.env.VITE_EMAILJS_TEMPLATE_ACCEPTANCE_ID,
-    bookingData.professorName,
-    classroomData.name,
-    bookingData.date,
-    formatTime(bookingData.startsAt),
-    formatTime(bookingData.endsAt),
-    professorData.contactEmail);
+  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_ACCEPTANCE_SUBJECT ,
+    AcceptanceTemplate(
+      bookingData.professorName,
+      classroomData.name, 
+      bookingData.date, 
+      formatTime(bookingData.startsAt),
+      formatTime(bookingData.endsAt) 
+    )
+  )
 
-  try {
-    await rejectOverlappingPendingRequests({
-      id: requestId,
-      classroom: bookingData.classroom,
-      date: bookingData.date,
-      startsAt: bookingData.startsAt,
-      endsAt: bookingData.endsAt,
-      startTime: bookingData.startTime,
-      endTime: bookingData.endTime,
-      classroomName: classroomData?.name,
-    });
-  } catch {
-    // Non interrompere l'approvazione principale se il rifiuto automatico fallisce
-  }
 }
 
 export async function rejectBookingRequest(requestId, rejectReason) {
@@ -955,31 +946,34 @@ export async function rejectBookingRequest(requestId, rejectReason) {
   // creiamo l'ogettto per inviare l'email dai dati ottenuti tramite ref e snapshot
   const bookingSnapshot = await getDoc(bookingRef);//fuori da callback bisogna usare getDoc
   if (!bookingSnapshot.exists()) {
-      throw new Error("Richiesta di prenotazione non trovata.");
+    throw new Error("Richiesta di prenotazione non trovata.");
   }
   const bookingData = bookingSnapshot.data();
 
   // RIFERIMENTO->SNAPSHOT->DATA, se avessi avuto l'id il ref si trovava con doc(db, nomeDocumento, id)
-  const professorSnapshot= await getDoc( bookingData.professor);
+  const professorSnapshot = await getDoc(bookingData.professor);
   if (!professorSnapshot.exists()) {
-      throw new Error("Professore non trovato.");
+    throw new Error("Professore non trovato.");
   }
-  const professorData=professorSnapshot.data();
+  const professorData = professorSnapshot.data();
 
-  const classroomSnapshot= await getDoc(bookingData.classroom);
+  const classroomSnapshot = await getDoc(bookingData.classroom);
   if (!classroomSnapshot.exists()) {
-      throw new Error("Aula non trovata.");
+    throw new Error("Aula non trovata.");
   }
 
-  const classroomData=classroomSnapshot.data();
+  const classroomData = classroomSnapshot.data();
 
-  await sendEmailService(import.meta.env.VITE_EMAILJS_TEMPLATE_REJECTION_ID,
-    bookingData.professorName, 
-    classroomData.name, 
-    bookingData.date, 
-    formatTime(bookingData.startsAt), 
-    formatTime(bookingData.endsAt), 
-    professorData.contactEmail)
+  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_REJECTION_SUBJECT ,
+    RejectionTemplate(
+      bookingData.professorName,
+      classroomData.name, 
+      bookingData.date, 
+      formatTime(bookingData.startsAt),
+      formatTime(bookingData.endsAt) 
+    )
+  )
+
 }
 
 export async function getProfessorBookingRequests(professorId) {
