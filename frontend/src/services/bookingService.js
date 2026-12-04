@@ -278,13 +278,15 @@ export async function rejectOverlappingPendingRequests(
                 ? approvedBooking.classroom
                 : approvedBooking.classroom?.id || "Aula");
             await sendEmailService(
-              import.meta.env?.VITE_EMAILJS_TEMPLATE_REJECTION_ID,
-              data.professorName || profData.displayName || "Docente",
-              classroomName,
-              data.date,
-              formatTime(data.startsAt || data.startTime),
-              formatTime(data.endsAt || data.endTime),
-              profData.contactEmail
+              profData.contactEmail,
+              import.meta.env?.VITE_EMAILJS_REJECTION_SUBJECT,
+              RejectionTemplate(
+                data.professorName || profData.displayName || "Docente",
+                classroomName,
+                data.date,
+                formatTime(data.startsAt || data.startTime),
+                formatTime(data.endsAt || data.endTime)
+              )
             );
           }
         }
@@ -378,13 +380,15 @@ export async function autoRejectExpiredBookingRequests(options = {}) {
               }
             }
             await sendEmailService(
-              import.meta.env?.VITE_EMAILJS_TEMPLATE_REJECTION_ID,
-              data.professorName || profData.displayName || "Docente",
-              classroomName,
-              data.date,
-              formatTime(data.startsAt || data.startTime),
-              formatTime(data.endsAt || data.endTime),
-              profData.contactEmail
+              profData.contactEmail,
+              import.meta.env?.VITE_EMAILJS_REJECTION_SUBJECT,
+              RejectionTemplate(
+                data.professorName || profData.displayName || "Docente",
+                classroomName,
+                data.date,
+                formatTime(data.startsAt || data.startTime),
+                formatTime(data.endsAt || data.endTime)
+              )
             );
           }
         }
@@ -900,6 +904,21 @@ export async function approveBookingRequest(requestId) {
       formatTime(bookingData.endsAt) 
     )
   )
+
+  try {
+    await rejectOverlappingPendingRequests({
+      id: requestId,
+      classroom: bookingData.classroom,
+      date: bookingData.date,
+      startsAt: bookingData.startsAt,
+      endsAt: bookingData.endsAt,
+      startTime: bookingData.startTime,
+      endTime: bookingData.endTime,
+      classroomName: classroomData.name,
+    });
+  } catch {
+    // Conserviamo il comportamento precedente se il rifiuto automatico fallisce.
+  }
 
 }
 

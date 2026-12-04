@@ -34,8 +34,8 @@ beforeEach(() => {
 
   // Configurazione finta: non servono gli ID reali del tuo account.
   vi.stubEnv(
-    "VITE_EMAILJS_TEMPLATE_ACCEPTANCE_ID",
-    "template-acceptance-test"
+    "VITE_EMAILJS_ACCEPTANCE_SUBJECT",
+    "Conferma prenotazione"
   );
 
   // doc() restituisce un riferimento finto, identificato dal percorso.
@@ -101,14 +101,19 @@ describe("UNITICKET3-51 - Email di conferma", () => {
     expect(sendEmailService).toHaveBeenCalledTimes(1);
 
     expect(sendEmailService).toHaveBeenCalledWith(
-      "template-acceptance-test",
-      "Professore Test",
-      "Aula 1",
-      "2027-01-12",
-      "10:00",
-      "11:00",
-      "professore@example.com"
+      "professore@example.com",
+      "Conferma prenotazione",
+      expect.any(String)
     );
+
+    // Controlliamo i dati visibili dell'email, senza fissare stile e spaziatura.
+    // Il template reale deve aver già sostituito tutte le variabili.
+    const [, , html] = vi.mocked(sendEmailService).mock.calls[0];
+    for (const value of ["Professore Test", "Aula 1", "2027-01-12", "10:00", "11:00", "ACCETTATA"]) {
+      expect(html).toContain(value);
+    }
+    expect(html).not.toContain("{{");
+    expect(html).not.toContain("undefined");
   });
 
   it("non invia email se l'approvazione fallisce", async () => {

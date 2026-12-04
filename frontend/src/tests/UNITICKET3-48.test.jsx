@@ -76,7 +76,9 @@ function makeTimestamp(dateStr, timeStr) {
 
 describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    vi.stubEnv("VITE_EMAILJS_ACCEPTANCE_SUBJECT", "Conferma prenotazione");
+    vi.stubEnv("VITE_EMAILJS_REJECTION_SUBJECT", "Prenotazione rifiutata");
     mockDoc.mockImplementation((_db, coll, id) => ({
       id,
       path: `${coll}/${id}`,
@@ -91,6 +93,7 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   describe("Criterio 2 & 4: Verifica scadenza richieste (isBookingRequestExpired)", () => {
@@ -253,6 +256,15 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
       expect(rejected[0].status).toBe("REJECTED");
       expect(rejected[0].rejectionReason).toBe(AUTO_REJECT_REASON_CONFLICT);
 
+      // Il rifiuto automatico deve usare lo stesso contratto email del rifiuto manuale.
+      expect(mockSendEmailService).toHaveBeenCalledExactlyOnceWith(
+        "rossi@unical.it", "Prenotazione rifiutata", expect.any(String)
+      );
+      const [, , html] = mockSendEmailService.mock.calls[0];
+      for (const value of ["Prof. Rossi", "Aula Turing", "2026-11-20", "RIFIUTATA"]) {
+        expect(html).toContain(value);
+      }
+
       expect(mockUpdateDoc).toHaveBeenCalledWith(
         expect.objectContaining({ id: "req-conflict-1" }),
         {
@@ -326,12 +338,12 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
     it("l'approvazione di una richiesta innesca il rifiuto automatico dei conflitti pendenti", async () => {
       const bookingToApprove = {
         id: "req-to-approve",
-        classroom: { id: "aula-1" },
+        classroom: { id: "aula-1", path: "classrooms/aula-1" },
         date: "2026-11-20",
         startsAt: makeTimestamp("2026-11-20", "09:00"),
         endsAt: makeTimestamp("2026-11-20", "11:00"),
         status: "PENDING",
-        professor: { id: "prof-1" },
+        professor: { id: "prof-1", path: "users/prof-1" },
         professorName: "Prof. Uno",
       };
 
@@ -342,7 +354,7 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
         startsAt: makeTimestamp("2026-11-20", "10:00"),
         endsAt: makeTimestamp("2026-11-20", "12:00"),
         status: "PENDING",
-        professor: { id: "prof-2" },
+        professor: { id: "prof-2", path: "users/prof-2" },
         professorName: "Prof. Due",
       };
 
@@ -363,7 +375,8 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
           return Promise.resolve({ exists: () => true, data: () => ({ name: "Aula 1" }) });
         }
         if (ref?.path?.includes("users")) {
-          return Promise.resolve({ exists: () => true, data: () => ({ contactEmail: "prof@unical.it" }) });
+          const contactEmail = ref.id === "prof-1" ? "prof1@example.com" : "prof2@example.com";
+          return Promise.resolve({ exists: () => true, data: () => ({ contactEmail }) });
         }
         return Promise.resolve({ exists: () => true, data: () => bookingToApprove });
       });
@@ -384,8 +397,18 @@ describe("UNITICKET3-48 - Auto-reject expired bookings & conflicting approvals",
           rejectionReason: AUTO_REJECT_REASON_CONFLICT,
         }
       );
+
+      // Una conferma per la richiesta approvata e un rifiuto per quella in conflitto.
+      expect(mockSendEmailService).toHaveBeenCalledTimes(2);
+      expect(mockSendEmailService).toHaveBeenNthCalledWith(
+        1, "prof1@example.com", "Conferma prenotazione", expect.stringContaining("ACCETTATA")
+      );
+      expect(mockSendEmailService).toHaveBeenNthCalledWith(
+        2, "prof2@example.com", "Prenotazione rifiutata", expect.stringContaining("RIFIUTATA")
+      );
     });
   });
+
 
   describe("Criterio 2 & 3: Rifiuto automatico richieste scadute (autoRejectExpiredBookingRequests)", () => {
     it("rifiuta le richieste pendenti scadute assegnando la motivazione di scadenza", async () => {
