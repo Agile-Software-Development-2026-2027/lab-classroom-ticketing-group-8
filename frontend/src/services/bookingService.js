@@ -17,6 +17,7 @@ import { db } from "../firebase/client";
 import { sendEmailService } from "./emailService";
 import RejectionTemplate from "../data/RejectionTempate";
 import AcceptanceTemplate from "../data/AcceptanceTemplate" 
+import CancellationTemplate from "../data/CancellationTemplate";
 
 function formatTime(val) {
   if (!val) return "";
@@ -1111,4 +1112,30 @@ export async function cancelBookingRequest(requestId, professorId = null) {
   }
 
   await deleteDoc(bookingRef);
+
+  const bookingData = bookingSnapshot.data();
+
+  // RIFERIMENTO->SNAPSHOT->DATA, se avessi avuto l'id il ref si trovava con doc(db, nomeDocumento, id)
+  const professorSnapshot = await getDoc(bookingData.professor);
+  if (!professorSnapshot.exists()) {
+    throw new Error("Professore non trovato.");
+  }
+  const professorData = professorSnapshot.data();
+
+  const classroomSnapshot = await getDoc(bookingData.classroom);
+  if (!classroomSnapshot.exists()) {
+    throw new Error("Aula non trovata.");
+  }
+
+  const classroomData = classroomSnapshot.data();
+
+  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_CANCELLATION_SUBJECT ,
+    CancellationTemplate(
+      bookingData.professorName,
+      classroomData.name, 
+      bookingData.date, 
+      formatTime(bookingData.startsAt),
+      formatTime(bookingData.endsAt) 
+    )
+  )
 }
