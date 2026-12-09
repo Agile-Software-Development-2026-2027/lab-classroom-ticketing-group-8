@@ -124,6 +124,7 @@ service cloud.firestore {
     function isValidBookingData() {
       let data = request.resource.data;
       let reason = data.get('rejectionReason', '');
+      let cancelReason = data.get('cancellationReason', '');
 
       let fields = [
         'classroom',
@@ -138,7 +139,7 @@ service cloud.firestore {
 
       return data.keys().hasAll(fields)
         && data.keys().hasOnly(
-          fields.concat(['rejectionReason'])
+          fields.concat(['rejectionReason', 'cancellationReason'])
         )
         && isValidReference(data.classroom, 'classrooms')
         && isValidReference(data.department, 'departments')
@@ -155,14 +156,22 @@ service cloud.firestore {
         && data.status in [
           'PENDING',
           'APPROVED',
-          'REJECTED'
+          'REJECTED',
+          'CANCELLED'
         ]
         && reason is string
         && reason.size() <= 500
+        && cancelReason is string
+        && cancelReason.size() <= 500
         && (
           data.status == 'REJECTED'
             ? reason.trim().size() > 0
             : reason == ''
+        )
+        && (
+          data.status == 'CANCELLED'
+            ? true
+            : cancelReason == ''
         );
     }
 
@@ -314,17 +323,34 @@ service cloud.firestore {
       allow update: if isAdmin()
         && isAssignedDepartment(resource.data.department)
         && isValidBookingData()
-        && resource.data.status == 'PENDING'
-        && request.resource.data.status in [
-          'APPROVED',
-          'REJECTED'
-        ]
-        && request.resource.data.diff(
-          resource.data
-        ).affectedKeys().hasOnly(
-          request.resource.data.status == 'REJECTED'
-            ? ['status', 'rejectionReason']
-            : ['status']
+        && (
+          (
+            resource.data.status == 'PENDING'
+            && request.resource.data.status in [
+              'APPROVED',
+              'REJECTED'
+            ]
+            && request.resource.data.diff(
+              resource.data
+            ).affectedKeys().hasOnly(
+              request.resource.data.status == 'REJECTED'
+                ? ['status', 'rejectionReason']
+                : ['status']
+            )
+          )
+          || (
+            resource.data.status in [
+              'PENDING',
+              'APPROVED'
+            ]
+            && request.resource.data.status == 'CANCELLED'
+            && request.resource.data.diff(
+              resource.data
+            ).affectedKeys().hasOnly([
+              'status',
+              'cancellationReason'
+            ])
+          )
         );
 
       allow delete: if isProfessor()
