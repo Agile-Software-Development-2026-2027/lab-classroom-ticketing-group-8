@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import BookingRequests from "../pages/BookingRequests";
 import { AuthContext } from "../contexts/AuthContextValue";
 import * as bookingService from "../services/bookingService";
@@ -38,9 +38,7 @@ vi.mock("firebase/firestore", () => ({
   },
 }));
 
-vi.mock("../firebase/client", () => ({
-  db: {},
-}));
+vi.mock("../firebase/client", () => ({ db: {} }));
 
 import {
   getDepartmentBookingRequests,
@@ -49,10 +47,18 @@ import {
 
 function makeTimestamp(timeStr) {
   return {
-    toDate: () => ({
-      toLocaleTimeString: () => timeStr,
-    }),
+    toDate: () => ({ toLocaleTimeString: () => timeStr }),
   };
+}
+
+// La Story 38 aggiunge i nomi delle aule anche nelle <option> del filtro.
+// Cerchiamo solo dentro la lista delle richieste, non in tutta la pagina.
+// waitFor serve per attendere anche la risposta asincrona al cambio della tab.
+async function findClassroomInBookingList(classroomName) {
+  return waitFor(() => {
+    const list = screen.getByRole("list", { name: /Elenco richieste/i });
+    return within(list).getByText(classroomName);
+  });
 }
 
 describe("UNITICKET3-47 - View booking requests history for assigned department", () => {
@@ -84,9 +90,7 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
 
       expect(mockDoc).toHaveBeenCalledWith(expect.anything(), "departments", "demacs");
       expect(mockWhere).toHaveBeenCalledWith(
-        "department",
-        "==",
-        expect.objectContaining({ id: "demacs" })
+        "department", "==", expect.objectContaining({ id: "demacs" })
       );
     });
 
@@ -94,7 +98,6 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
       mockGetDocs.mockResolvedValue({ docs: [] });
 
       await getDepartmentBookingRequests("demacs", "APPROVED");
-
       expect(mockWhere).toHaveBeenCalledWith("status", "==", "APPROVED");
     });
 
@@ -170,12 +173,9 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
       mockGetDocs.mockResolvedValue({ docs: [] });
 
       await getPendingBookingRequests("demacs");
-
       expect(mockWhere).toHaveBeenCalledWith("status", "==", "PENDING");
       expect(mockWhere).toHaveBeenCalledWith(
-        "department",
-        "==",
-        expect.objectContaining({ id: "demacs" })
+        "department", "==", expect.objectContaining({ id: "demacs" })
       );
     });
   });
@@ -183,10 +183,7 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
   describe("BookingRequests Component - Visualizzazione storico dipartimento", () => {
     const adminSession = {
       user: { uid: "admin-demacs" },
-      profile: {
-        role: "ADMIN",
-        department: { id: "demacs" },
-      },
+      profile: { role: "ADMIN", department: { id: "demacs" } },
       loading: false,
     };
 
@@ -240,7 +237,7 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
         </AuthContext.Provider>
       );
 
-      expect(await screen.findByText("Aula Turing (Cubo 30B)")).toBeTruthy();
+      expect(await findClassroomInBookingList("Aula Turing (Cubo 30B)")).toBeTruthy();
       expect(screen.getByText("Prof. Rossi")).toBeTruthy();
       expect(screen.getByText("100001")).toBeTruthy();
       expect(screen.getByText("2026-10-15")).toBeTruthy();
@@ -248,7 +245,6 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
 
       const badgePending = screen.getByText("In attesa");
       expect(badgePending.classList.contains("ur-badge-pending")).toBe(true);
-
       expect(screen.getByRole("button", { name: /^approva$/i })).toBeTruthy();
       expect(screen.getByRole("button", { name: /^rifiuta$/i })).toBeTruthy();
     });
@@ -267,30 +263,25 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
         </AuthContext.Provider>
       );
 
-      await screen.findByText("Aula Turing (Cubo 30B)");
+      await findClassroomInBookingList("Aula Turing (Cubo 30B)");
 
       const allTab = screen.getByRole("tab", { name: "Tutte le richieste" });
       fireEvent.click(allTab);
 
       await waitFor(() => {
         expect(bookingService.getDepartmentBookingRequests).toHaveBeenCalledWith(
-          "demacs",
-          "ALL"
+          "demacs", "ALL"
         );
       });
 
-      expect(await screen.findByText("Aula Fermi (Cubo 31B)")).toBeTruthy();
-      expect(screen.getByText("Lab Inf 1 (Cubo 32C)")).toBeTruthy();
+      expect(await findClassroomInBookingList("Aula Fermi (Cubo 31B)")).toBeTruthy();
+      expect(await findClassroomInBookingList("Lab Inf 1 (Cubo 32C)")).toBeTruthy();
 
       const badgeApproved = screen.getByText("Approvata");
       expect(badgeApproved.classList.contains("ur-badge-approved")).toBe(true);
-
       const badgeRejected = screen.getByText("Rifiutata");
       expect(badgeRejected.classList.contains("ur-badge-rejected")).toBe(true);
-
-      expect(
-        screen.getByText("Aula non disponibile per manutenzione straordinaria")
-      ).toBeTruthy();
+      expect(screen.getByText("Aula non disponibile per manutenzione straordinaria")).toBeTruthy();
 
       const approveButtons = screen.getAllByRole("button", { name: /^approva$/i });
       expect(approveButtons).toHaveLength(1);
@@ -308,17 +299,14 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
         </AuthContext.Provider>
       );
 
-      const approvedTab = screen.getByRole("tab", { name: "Approvate" });
-      fireEvent.click(approvedTab);
-
+      fireEvent.click(screen.getByRole("tab", { name: "Approvate" }));
       await waitFor(() => {
         expect(bookingService.getDepartmentBookingRequests).toHaveBeenCalledWith(
-          "demacs",
-          "APPROVED"
+          "demacs", "APPROVED"
         );
       });
 
-      expect(await screen.findByText("Aula Fermi (Cubo 31B)")).toBeTruthy();
+      expect(await findClassroomInBookingList("Aula Fermi (Cubo 31B)")).toBeTruthy();
       expect(screen.getByText("Approvata")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /^approva$/i })).toBeNull();
       expect(screen.queryByRole("button", { name: /^rifiuta$/i })).toBeNull();
@@ -336,21 +324,16 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
         </AuthContext.Provider>
       );
 
-      const rejectedTab = screen.getByRole("tab", { name: "Rifiutate" });
-      fireEvent.click(rejectedTab);
-
+      fireEvent.click(screen.getByRole("tab", { name: "Rifiutate" }));
       await waitFor(() => {
         expect(bookingService.getDepartmentBookingRequests).toHaveBeenCalledWith(
-          "demacs",
-          "REJECTED"
+          "demacs", "REJECTED"
         );
       });
 
-      expect(await screen.findByText("Lab Inf 1 (Cubo 32C)")).toBeTruthy();
+      expect(await findClassroomInBookingList("Lab Inf 1 (Cubo 32C)")).toBeTruthy();
       expect(screen.getByText("Rifiutata")).toBeTruthy();
-      expect(
-        screen.getByText("Aula non disponibile per manutenzione straordinaria")
-      ).toBeTruthy();
+      expect(screen.getByText("Aula non disponibile per manutenzione straordinaria")).toBeTruthy();
       expect(screen.queryByRole("button", { name: /^approva$/i })).toBeNull();
     });
 
@@ -364,36 +347,20 @@ describe("UNITICKET3-47 - View booking requests history for assigned department"
         </AuthContext.Provider>
       );
 
-      expect(
-        await screen.findByText("Nessuna richiesta di prenotazione in attesa.")
-      ).toBeTruthy();
+      expect(await screen.findByText("Nessuna richiesta di prenotazione in attesa.")).toBeTruthy();
 
-      const approvedTab = screen.getByRole("tab", { name: "Approvate" });
-      fireEvent.click(approvedTab);
-      expect(
-        await screen.findByText("Nessuna richiesta di prenotazione approvata.")
-      ).toBeTruthy();
-
-      const rejectedTab = screen.getByRole("tab", { name: "Rifiutate" });
-      fireEvent.click(rejectedTab);
-      expect(
-        await screen.findByText("Nessuna richiesta di prenotazione rifiutata.")
-      ).toBeTruthy();
-
-      const allTab = screen.getByRole("tab", { name: "Tutte le richieste" });
-      fireEvent.click(allTab);
-      expect(
-        await screen.findByText("Nessuna richiesta di prenotazione trovata.")
-      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("tab", { name: "Approvate" }));
+      expect(await screen.findByText("Nessuna richiesta di prenotazione approvata.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("tab", { name: "Rifiutate" }));
+      expect(await screen.findByText("Nessuna richiesta di prenotazione rifiutata.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("tab", { name: "Tutte le richieste" }));
+      expect(await screen.findByText("Nessuna richiesta di prenotazione trovata.")).toBeTruthy();
     });
 
     it("blocca la visualizzazione se l'amministratore non ha un dipartimento assegnato", async () => {
       const adminWithoutDept = {
         user: { uid: "admin-no-dept" },
-        profile: {
-          role: "ADMIN",
-          department: null,
-        },
+        profile: { role: "ADMIN", department: null },
         loading: false,
       };
 
