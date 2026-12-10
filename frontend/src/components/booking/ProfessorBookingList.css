@@ -45,6 +45,12 @@
   border: 1px solid #fecaca;
 }
 
+.ur-badge-cancelled {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px solid #cbd5e1;
+}
+
 .ur-professor-bookings-section .ur-request-card,
 .ur-professor-bookings-section .ur-detail-row {
   min-width: 0;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../contexts/useAuth";
 import { getAssignedDepartmentId } from "../services/userService";
 import {
@@ -9,6 +9,7 @@ import {
   isBookingOverlapping,
   AUTO_REJECT_REASON_CONFLICT,
 } from "../services/bookingService";
+import BulkClassroomCancellation from "../components/booking/BulkClassroomCancellation";
 import "./BookingRequests.css";
 import "./BookingRequestsFilters.css";
 
@@ -16,12 +17,14 @@ const STATUS_LABELS = {
   PENDING: "In attesa",
   APPROVED: "Approvata",
   REJECTED: "Rifiutata",
+  CANCELLED: "Annullata",
 };
 
 const STATUS_CLASSES = {
   PENDING: "ur-badge-pending",
   APPROVED: "ur-badge-approved",
   REJECTED: "ur-badge-rejected",
+  CANCELLED: "ur-badge-cancelled",
 };
 
 const FILTER_OPTIONS = [
@@ -29,6 +32,7 @@ const FILTER_OPTIONS = [
   { id: "ALL", label: "Tutte le richieste" },
   { id: "APPROVED", label: "Approvate" },
   { id: "REJECTED", label: "Rifiutate" },
+  { id: "CANCELLED", label: "Annullate" },
 ];
 
 function requestSearchText(request) {
@@ -47,6 +51,7 @@ function compareBookings(a, b) {
 export default function BookingRequests() {
   const { profile } = useAuth();
   const departmentId = getAssignedDepartmentId(profile);
+  const role = profile?.role;
   const [requests, setRequests] = useState([]);
   const [statusFilter, setStatusFilter] = useState("PENDING");
   const [dateFilter, setDateFilter] = useState("");
@@ -60,49 +65,96 @@ export default function BookingRequests() {
   const [rejectionError, setRejectionError] = useState(null);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
+  const [showBulkCancellation, setShowBulkCancellation] = useState(false);
+
+  const loadRequests = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
+      setRequests([]);
+
+      if (role !== "ADMIN" || !departmentId) {
+        throw new Error("Dipartimento amministratore non assegnato.");
+      }
+
+      let data;
+      if (
+        statusFilter === "PENDING" &&
+        typeof getPendingBookingRequests === "function"
+      ) {
+        data = await getPendingBookingRequests(departmentId);
+      } else if (typeof getDepartmentBookingRequests === "function") {
+        data = await getDepartmentBookingRequests(departmentId, statusFilter);
+      } else {
+        data = [];
+      }
+
+      return data;
+    } catch (err) {
+      setError(err.message || "Impossibile caricare le richieste.");
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }, [departmentId, role, statusFilter]);
 
   useEffect(() => {
     let isMounted = true;
 
-    async function loadRequests() {
-      try {
-        setLoading(true);
-        setError(null);
-        setRequests([]);
-
-        if (profile?.role !== "ADMIN" || !departmentId) {
-          throw new Error("Dipartimento amministratore non assegnato.");
-        }
-
-        let data;
-        if (statusFilter === "PENDING" && typeof getPendingBookingRequests === "function") {
-          data = await getPendingBookingRequests(departmentId);
-        } else if (typeof getDepartmentBookingRequests === "function") {
-          data = await getDepartmentBookingRequests(departmentId, statusFilter);
-        } else {
-          data = [];
-        }
-
-        if (isMounted) {
-          setRequests(data);
-        }
-      } catch (err) {
-        if (isMounted) {
-          setError(err.message || "Impossibile caricare le richieste.");
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
+    async function fetchInitial() {
+      const data = await loadRequests();
+      if (isMounted && data) {
+        setRequests(data);
       }
     }
 
-    loadRequests();
+    fetchInitial();
 
     return () => {
       isMounted = false;
     };
-  }, [departmentId, profile?.role, statusFilter]);
+  }, [loadRequests]);
+
+  async function handleBulkCancellationCompleted(result) {
+    setShowBulkCancellation(false);
+    const refreshed = await loadRequests();
+    if (refreshed) {
+      setRequests(refreshed);
+    }
+
+    const cancelledCount = result?.cancelledBookings?.length || 0;
+    const failedCount = result?.failedBookings?.length || 0;
+    const notifiedCount = result?.notifiedProfessors?.length || 0;
+    const failedNotifCount = result?.failedNotifications?.length || 0;
+
+    if (cancelledCount > 0) {
+      let successMsg = `Annullate ${cancelledCount} ${
+        cancelledCount === 1 ? "prenotazione" : "prenotazioni"
+      }. Notifiche inviate a ${notifiedCount} ${
+        notifiedCount === 1 ? "docente" : "docenti"
+      }.`;
+      if (failedNotifCount > 0) {
+        successMsg += ` (${failedNotifCount} ${
+          failedNotifCount === 1
+            ? "notifica email non inviata"
+            : "notifiche email non inviate"
+        }).`;
+      }
+      setSuccess(successMsg);
+    } else if (failedCount === 0) {
+      setSuccess("Nessuna prenotazione attiva da annullare.");
+    }
+
+    if (failedCount > 0) {
+      setError(
+        `${failedCount} ${
+          failedCount === 1
+            ? "prenotazione non è stata annullata"
+            : "prenotazioni non sono state annullate"
+        } a causa di un errore e non sono state incluse nelle notifiche.`
+      );
+    }
+  }
 
 
   const availableClassrooms = useMemo(() => {
@@ -177,14 +229,14 @@ export default function BookingRequests() {
           return statusFilter === "PENDING"
             ? currentRequests.filter((request) => request.id !== requestId)
             : currentRequests.map((request) =>
-              request.id === requestId
-                ? {
-                  ...request,
-                  status: "REJECTED",
-                  rejectionReason: reason,
-                }
-                : request
-            );
+                request.id === requestId
+                  ? {
+                      ...request,
+                      status: "REJECTED",
+                      rejectionReason: reason,
+                    }
+                  : request
+              );
         }
       });
 
@@ -219,11 +271,37 @@ export default function BookingRequests() {
   return (
     <div className="ur-booking-container">
       <header className="ur-booking-header">
-        <h1>Richieste di Prenotazione</h1>
-        <p className="ur-booking-subtitle">
-          Elenco delle richieste di prenotazione aule per il tuo dipartimento.
-        </p>
+        <div className="ur-booking-header-row">
+          <div>
+            <h1>Richieste di Prenotazione</h1>
+            <p className="ur-booking-subtitle">
+              Elenco delle richieste di prenotazione aule per il tuo dipartimento.
+            </p>
+          </div>
+          {profile?.role === "ADMIN" && departmentId && (
+            <button
+              type="button"
+              className="ur-button ur-button-reject"
+              onClick={() => {
+                setShowBulkCancellation((prev) => !prev);
+                setError(null);
+                setSuccess(null);
+              }}
+            >
+              {showBulkCancellation
+                ? "Chiudi annullamento per aula"
+                : "Annulla prenotazioni per aula"}
+            </button>
+          )}
+        </div>
       </header>
+
+      {showBulkCancellation && departmentId && (
+        <BulkClassroomCancellation
+          departmentId={departmentId}
+          onCompleted={handleBulkCancellationCompleted}
+        />
+      )}
 
       <div className="ur-filter-tabs" role="tablist" aria-label="Filtra richieste per stato">
         {FILTER_OPTIONS.map((filter) => (
@@ -332,7 +410,9 @@ export default function BookingRequests() {
                   ? "Nessuna richiesta di prenotazione approvata."
                   : statusFilter === "REJECTED"
                     ? "Nessuna richiesta di prenotazione rifiutata."
-                    : "Nessuna richiesta di prenotazione trovata."}
+                    : statusFilter === "CANCELLED"
+                      ? "Nessuna richiesta di prenotazione annullata."
+                      : "Nessuna richiesta di prenotazione trovata."}
           </p>
         </div>
       )}
@@ -389,6 +469,17 @@ export default function BookingRequests() {
                       <span className="ur-detail-value ur-rejection-text">{request.rejectionReason}</span>
                     </div>
                   )}
+                  {request.status === "CANCELLED" &&
+                    request.cancellationReason && (
+                      <div className="ur-detail-row ur-rejection-detail">
+                        <span className="ur-detail-label">
+                          Motivazione annullamento:
+                        </span>
+                        <span className="ur-detail-value ur-rejection-text">
+                          {request.cancellationReason}
+                        </span>
+                      </div>
+                    )}
                 </div>
 
                 {isPending && (

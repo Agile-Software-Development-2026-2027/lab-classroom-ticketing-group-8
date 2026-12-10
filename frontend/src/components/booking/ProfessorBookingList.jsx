@@ -11,12 +11,14 @@ const STATUS_LABELS = {
   PENDING: "In attesa",
   APPROVED: "Approvata",
   REJECTED: "Rifiutata",
+  CANCELLED: "Annullata",
 };
 
 const STATUS_CLASSES = {
   PENDING: "ur-badge-pending",
   APPROVED: "ur-badge-approved",
   REJECTED: "ur-badge-rejected",
+  CANCELLED: "ur-badge-cancelled",
 };
 
 export default function ProfessorBookingList() {
@@ -165,10 +167,13 @@ export default function ProfessorBookingList() {
                     <span className="ur-detail-value">{statusLabel}</span>
                   </div>
 
-                  {statusKey === "REJECTED" && (
+                  {(statusKey === "REJECTED" ||
+                    (statusKey === "CANCELLED" && request.reason)) && (
                     <div className="ur-detail-row ur-rejection-detail">
                       <span className="ur-detail-label">
-                        Motivazione rifiuto:
+                        {statusKey === "CANCELLED"
+                          ? "Motivazione annullamento:"
+                          : "Motivazione rifiuto:"}
                       </span>
 
                       <span

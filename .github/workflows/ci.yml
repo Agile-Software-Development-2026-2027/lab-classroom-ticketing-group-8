@@ -608,7 +608,6 @@ jobs:
             --only firestore \
             --project demo-uniticket48 \
             "cd frontend && npm run test -- src/tests/UNITICKET3-48.rules.test.js"
-
   recurring_booking_frontend:
     name: Story 49 - Recurring Booking Frontend
     runs-on: ubuntu-latest
