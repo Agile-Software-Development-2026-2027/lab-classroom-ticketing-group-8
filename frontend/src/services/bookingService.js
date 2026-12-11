@@ -14,9 +14,9 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { db } from "../firebase/client";
-import { sendEmailService } from "./emailService";
+import { sendEmailService, sendBulkCancellationEmail } from "./emailService";
 import RejectionTemplate from "../data/RejectionTempate";
-import AcceptanceTemplate from "../data/AcceptanceTemplate" 
+import AcceptanceTemplate from "../data/AcceptanceTemplate";
 import CancellationTemplate from "../data/CancellationTemplate";
 
 function formatTime(val) {
@@ -802,6 +802,7 @@ export async function getDepartmentBookingRequests(departmentId, statusFilter = 
         endTime: formatTime(data.endsAt || data.endTime),
         status: data.status || "PENDING",
         rejectionReason: data.rejectionReason || "",
+        cancellationReason: data.cancellationReason || "",
       };
     })
   );
@@ -1036,7 +1037,8 @@ export async function getProfessorBookingRequests(professorId) {
         startTime: formatTime(data.startsAt || data.startTime),
         endTime: formatTime(data.endsAt || data.endTime),
         status: data.status || "PENDING",
-        reason: data.rejectionReason,
+        reason: data.rejectionReason || data.cancellationReason || "",
+        cancellationReason: data.cancellationReason || "",
         startsAt: data.startsAt || null,
         endsAt: data.endsAt || null,
       };
@@ -1113,29 +1115,359 @@ export async function cancelBookingRequest(requestId, professorId = null) {
 
   await deleteDoc(bookingRef);
 
-  const bookingData = bookingSnapshot.data();
-
-  // RIFERIMENTO->SNAPSHOT->DATA, se avessi avuto l'id il ref si trovava con doc(db, nomeDocumento, id)
-  const professorSnapshot = await getDoc(bookingData.professor);
-  if (!professorSnapshot.exists()) {
-    throw new Error("Professore non trovato.");
-  }
-  const professorData = professorSnapshot.data();
-
-  const classroomSnapshot = await getDoc(bookingData.classroom);
-  if (!classroomSnapshot.exists()) {
-    throw new Error("Aula non trovata.");
+  if (import.meta.env.VITE_EMAILJS_IS_ACTIVE !== "true") {
+    return;
   }
 
-  const classroomData = classroomSnapshot.data();
+  try {
+    const professorRef = typeof data.professor === "string"
+      ? doc(db, "users", resolveRefId(data.professor))
+      : data.professor;
+    const professorSnapshot = await getDoc(professorRef);
+    if (!professorSnapshot.exists()) {
+      throw new Error("Professore non trovato.");
+    }
+    const professorData = professorSnapshot.data();
+    if (!professorData.contactEmail) {
+      throw new Error("Indirizzo email del professore mancante.");
+    }
 
-  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_CANCELLATION_SUBJECT ,
-    CancellationTemplate(
-      bookingData.professorName,
-      classroomData.name, 
-      bookingData.date, 
-      formatTime(bookingData.startsAt),
-      formatTime(bookingData.endsAt) 
-    )
-  )
+    const classroomRef = typeof data.classroom === "string"
+      ? doc(db, "classrooms", resolveRefId(data.classroom))
+      : data.classroom;
+    const classroomSnapshot = await getDoc(classroomRef);
+    if (!classroomSnapshot.exists()) {
+      throw new Error("Aula non trovata.");
+    }
+
+    const classroomData = classroomSnapshot.data();
+    await sendEmailService(
+      professorData.contactEmail,
+      import.meta.env.VITE_EMAILJS_CANCELLATION_SUBJECT,
+      CancellationTemplate(
+        data.professorName,
+        classroomData.name,
+        data.date,
+        formatTime(data.startsAt || data.startTime),
+        formatTime(data.endsAt || data.endTime)
+      )
+    );
+  } catch (error) {
+    // La prenotazione è già stata cancellata. Registriamo solo l'errore della notifica.
+    console.warn("Invio della conferma di cancellazione non riuscito.", error);
+  }
+}
+
+function normalizeClassroomIds(classroomIds, classroomId) {
+  const rawList = Array.isArray(classroomIds)
+    ? classroomIds
+    : classroomId
+    ? [classroomId]
+    : [];
+
+  return [
+    ...new Set(
+      rawList
+        .map((item) =>
+          typeof item === "string" ? item.trim() : item?.id || ""
+        )
+        .filter(Boolean)
+    ),
+  ];
+}
+
+function resolveRefId(refOrString) {
+  if (!refOrString) return "";
+  if (typeof refOrString === "string") {
+    const parts = refOrString.split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  }
+  if (refOrString.id) return refOrString.id;
+  if (typeof refOrString.path === "string") {
+    const parts = refOrString.path.split("/").filter(Boolean);
+    return parts[parts.length - 1] || "";
+  }
+  return "";
+}
+
+async function resolveClassroomDisplayName(classroomRef, fallbackId) {
+  try {
+    const classroomDoc = await getDoc(classroomRef);
+    if (classroomDoc && classroomDoc.exists()) {
+      const cData = classroomDoc.data();
+      return cData?.name || fallbackId;
+    }
+  } catch {
+    // Fallback al solo ID se la lettura dell'aula fallisce
+  }
+  return fallbackId;
+}
+
+/**
+ * Restituisce le prenotazioni attive (PENDING o APPROVED) associate alle aule indicate.
+ */
+export async function getActiveClassroomBookings({
+  departmentId,
+  classroomIds,
+  classroomId,
+} = {}) {
+  if (!departmentId) {
+    throw new Error("Dipartimento amministratore non assegnato.");
+  }
+
+  const normalizedClassroomIds = normalizeClassroomIds(
+    classroomIds,
+    classroomId
+  );
+  if (normalizedClassroomIds.length === 0) {
+    return [];
+  }
+
+  const requestsCollection = collection(db, "bookingRequest");
+  const deptRef = doc(db, "departments", departmentId);
+  const activeBookings = [];
+
+  for (const targetClassroomId of normalizedClassroomIds) {
+    const classroomRef = doc(db, "classrooms", targetClassroomId);
+    const classroomName = await resolveClassroomDisplayName(
+      classroomRef,
+      targetClassroomId
+    );
+    const q = query(
+      requestsCollection,
+      where("department", "==", deptRef),
+      where("classroom", "==", classroomRef)
+    );
+    const snapshot = await getDocs(q);
+    const docs = snapshot?.docs || [];
+
+    for (const docSnapshot of docs) {
+      const data =
+        typeof docSnapshot.data === "function"
+          ? docSnapshot.data()
+          : docSnapshot;
+      const status = (data.status || "PENDING").toUpperCase();
+      if (status !== "PENDING" && status !== "APPROVED") {
+        continue;
+      }
+
+      activeBookings.push({
+        id: docSnapshot.id,
+        classroomId: targetClassroomId,
+        classroomName,
+        date: data.date || "",
+        startTime: formatTime(data.startsAt || data.startTime),
+        endTime: formatTime(data.endsAt || data.endTime),
+        status,
+        professorId: resolveRefId(data.professor),
+        professorRef: data.professor || null,
+        professorName: data.professorName || "Docente",
+      });
+    }
+  }
+
+  return activeBookings.sort(
+    (a, b) =>
+      (a.date || "").localeCompare(b.date || "") ||
+      (a.startTime || "").localeCompare(b.startTime || "")
+  );
+}
+
+/**
+ * Annulla in blocco tutte le prenotazioni attive delle aule selezionate e notifica via email
+ * i docenti coinvolti includendo esclusivamente le prenotazioni effettivamente annullate.
+ */
+export async function bulkCancelClassroomBookings({
+  departmentId,
+  classroomIds,
+  classroomId,
+  reason = "",
+} = {}) {
+  if (!departmentId) {
+    throw new Error("Dipartimento amministratore non assegnato.");
+  }
+
+  const normalizedClassroomIds = normalizeClassroomIds(
+    classroomIds,
+    classroomId
+  );
+  if (normalizedClassroomIds.length === 0) {
+    throw new Error("Seleziona almeno un'aula.");
+  }
+
+  if (typeof reason !== "string") {
+    throw new Error("Per favore inserisci una stringa di testo valida.");
+  }
+
+  const trimmedReason = reason.trim();
+  if (trimmedReason.length > 500) {
+    throw new Error(
+      "La motivazione dell'annullamento non può superare 500 caratteri."
+    );
+  }
+
+  const activeBookings = await getActiveClassroomBookings({
+    departmentId,
+    classroomIds: normalizedClassroomIds,
+  });
+
+  const cancelledBookings = [];
+  const failedBookings = [];
+
+  for (const booking of activeBookings) {
+    const bookingRef = doc(db, "bookingRequest", booking.id);
+    const updatePayload = trimmedReason
+      ? { status: "CANCELLED", cancellationReason: trimmedReason }
+      : { status: "CANCELLED" };
+
+    try {
+      await runTransaction(db, async (transaction) => {
+        const bookingSnapshot = await transaction.get(bookingRef);
+        if (!bookingSnapshot.exists()) {
+          throw new Error("Richiesta di prenotazione non trovata.");
+        }
+
+        const currentStatus = (
+          bookingSnapshot.data().status || "PENDING"
+        ).toUpperCase();
+        if (currentStatus !== "PENDING" && currentStatus !== "APPROVED") {
+          throw new Error(
+            "La prenotazione non è più in uno stato annullabile."
+          );
+        }
+
+        transaction.update(bookingRef, updatePayload);
+      });
+
+      cancelledBookings.push({
+        id: booking.id,
+        classroomId: booking.classroomId,
+        classroomName: booking.classroomName,
+        date: booking.date,
+        startTime: booking.startTime,
+        endTime: booking.endTime,
+        previousStatus: booking.status,
+        status: "CANCELLED",
+        cancellationReason: trimmedReason,
+        professorId: booking.professorId,
+        professorRef: booking.professorRef,
+        professorName: booking.professorName,
+      });
+    } catch (err) {
+      failedBookings.push({
+        id: booking.id,
+        classroomId: booking.classroomId,
+        classroomName: booking.classroomName,
+        date: booking.date,
+        startTime: booking.startTime,
+        endTime: booking.endTime,
+        professorId: booking.professorId,
+        professorName: booking.professorName,
+        error: err?.message || "Errore durante l'annullamento.",
+      });
+    }
+  }
+
+  // Raggruppiamo solo le prenotazioni annullate con successo per docente.
+  const bookingsByProfessor = new Map();
+  for (const cancelled of cancelledBookings) {
+    const profKey =
+      cancelled.professorId ||
+      resolveRefId(cancelled.professorRef) ||
+      `unknown:${cancelled.professorName}`;
+    if (!bookingsByProfessor.has(profKey)) {
+      bookingsByProfessor.set(profKey, {
+        professorId: cancelled.professorId,
+        professorRef: cancelled.professorRef,
+        professorName: cancelled.professorName,
+        bookings: [],
+      });
+    }
+    bookingsByProfessor.get(profKey).bookings.push(cancelled);
+  }
+
+  const notifiedProfessors = [];
+  const failedNotifications = [];
+
+  for (const group of bookingsByProfessor.values()) {
+    const sortedBookings = [...group.bookings].sort(
+      (a, b) =>
+        (a.date || "").localeCompare(b.date || "") ||
+        (a.startTime || "").localeCompare(b.startTime || "")
+    );
+
+    const profRef =
+      group.professorRef && typeof group.professorRef === "object"
+        ? group.professorRef
+        : group.professorId
+        ? doc(db, "users", group.professorId)
+        : null;
+
+    if (!profRef) {
+      failedNotifications.push({
+        professorId: group.professorId,
+        professorName: group.professorName,
+        error: "Riferimento docente mancante.",
+      });
+      continue;
+    }
+
+    try {
+      const professorSnapshot = await getDoc(profRef);
+      if (!professorSnapshot || !professorSnapshot.exists()) {
+        failedNotifications.push({
+          professorId: group.professorId,
+          professorName: group.professorName,
+          error: "Docente non trovato.",
+        });
+        continue;
+      }
+
+      const professorData = professorSnapshot.data();
+      if (!professorData?.contactEmail) {
+        failedNotifications.push({
+          professorId: group.professorId,
+          professorName:
+            professorData?.displayName || group.professorName,
+          error: "Indirizzo email di contatto mancante.",
+        });
+        continue;
+      }
+
+      await sendBulkCancellationEmail({
+        templateId: import.meta.env?.VITE_EMAILJS_TEMPLATE_CANCELLATION_ID,
+        professorName:
+          professorData.displayName || group.professorName || "Docente",
+        bookings: sortedBookings.map((item) => ({
+          classroomName: item.classroomName,
+          date: item.date,
+          startTime: item.startTime,
+          endTime: item.endTime,
+        })),
+        cancellationReason: trimmedReason,
+        toEmail: professorData.contactEmail,
+      });
+
+      notifiedProfessors.push({
+        professorId: group.professorId,
+        professorName:
+          professorData.displayName || group.professorName || "Docente",
+        contactEmail: professorData.contactEmail,
+        bookingsCount: sortedBookings.length,
+      });
+    } catch (err) {
+      failedNotifications.push({
+        professorId: group.professorId,
+        professorName: group.professorName,
+        error: err?.message || "Errore durante l'invio dell'email.",
+      });
+    }
+  }
+
+  return {
+    cancelledBookings,
+    failedBookings,
+    notifiedProfessors,
+    failedNotifications,
+  };
 }

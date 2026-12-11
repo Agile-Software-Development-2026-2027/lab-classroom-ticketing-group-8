@@ -608,7 +608,6 @@ jobs:
             --only firestore \
             --project demo-uniticket48 \
             "cd frontend && npm run test -- src/tests/UNITICKET3-48.rules.test.js"
-
   recurring_booking_frontend:
     name: Story 49 - Recurring Booking Frontend
     runs-on: ubuntu-latest
@@ -653,6 +652,50 @@ jobs:
             --only firestore \
             --project demo-uniticket49 \
             "cd frontend && npm run test -- src/tests/UNITICKET3-49.rules.test.js"
+  story38_frontend:
+    name: Story 38 - Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Run Story 38 frontend tests
+        working-directory: frontend
+        run: npm run test -- src/tests/UNITICKET3-38.test.jsx
+
+  story38_firestore:
+    name: Story 38 - Firestore Rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Run Story 38 Firestore rules tests
+        env:
+          REQUIRE_FIRESTORE_RULES: "1"
+        run: |
+          npx --yes firebase-tools emulators:exec \
+            --only firestore \
+            --project demo-uniticket38 \
+            "npm --prefix frontend run test -- src/tests/UNITICKET3-38.rules.test.js"
 
   test:
     needs:
@@ -687,6 +730,8 @@ jobs:
       - auto_reject_expired_bookings_firestore
       - recurring_booking_frontend
       - recurring_booking_firestore
+      - story38_frontend
+      - story38_firestore
 
     if: ${{ always() }}
     runs-on: ubuntu-latest
@@ -725,3 +770,5 @@ jobs:
           test "${{ needs.auto_reject_expired_bookings_firestore.result }}" = "success"
           test "${{ needs.recurring_booking_frontend.result }}" = "success"
           test "${{ needs.recurring_booking_firestore.result }}" = "success"
+          test "${{ needs.story38_frontend.result }}" = "success"
+          test "${{ needs.story38_firestore.result }}" = "success"
