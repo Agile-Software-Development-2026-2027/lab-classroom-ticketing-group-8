@@ -205,8 +205,8 @@ export function isBookingRequestExpired(booking, options = {}) {
     options.now instanceof Date
       ? options.now.getTime()
       : options.now
-      ? new Date(options.now).getTime()
-      : Date.now();
+        ? new Date(options.now).getTime()
+        : Date.now();
 
   return nowMs >= expirationDate.getTime();
 }
@@ -227,16 +227,16 @@ export async function rejectOverlappingPendingRequests(
   const requestsColl = collection(db, "bookingRequest");
   const q = approvedBooking.date
     ? query(
-        requestsColl,
-        where("classroom", "==", classroomRef),
-        where("date", "==", approvedBooking.date),
-        where("status", "==", "PENDING")
-      )
+      requestsColl,
+      where("classroom", "==", classroomRef),
+      where("date", "==", approvedBooking.date),
+      where("status", "==", "PENDING")
+    )
     : query(
-        requestsColl,
-        where("classroom", "==", classroomRef),
-        where("status", "==", "PENDING")
-      );
+      requestsColl,
+      where("classroom", "==", classroomRef),
+      where("status", "==", "PENDING")
+    );
 
   const snapshot = await getDocs(q);
   const docs = snapshot?.docs || [];
@@ -875,7 +875,7 @@ export async function approveBookingRequest(requestId) {
       status: "APPROVED",
     });
   });
-  
+
   // creiamo l'ogettto per inviare l'email dai dati ottenuti tramite ref e snapshot
   const bookingSnapshot = await getDoc(bookingRef);//fuori da callback bisogna usare getDoc
   if (!bookingSnapshot.exists()) {
@@ -897,13 +897,13 @@ export async function approveBookingRequest(requestId) {
 
   const classroomData = classroomSnapshot.data();
 
-  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_ACCEPTANCE_SUBJECT ,
+  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_ACCEPTANCE_SUBJECT,
     AcceptanceTemplate(
       bookingData.professorName,
-      classroomData.name, 
-      bookingData.date, 
+      classroomData.name,
+      bookingData.date,
       formatTime(bookingData.startsAt),
-      formatTime(bookingData.endsAt) 
+      formatTime(bookingData.endsAt)
     )
   )
 
@@ -985,13 +985,13 @@ export async function rejectBookingRequest(requestId, rejectReason) {
 
   const classroomData = classroomSnapshot.data();
 
-  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_REJECTION_SUBJECT ,
+  await sendEmailService(professorData.contactEmail, import.meta.env.VITE_EMAILJS_REJECTION_SUBJECT,
     RejectionTemplate(
       bookingData.professorName,
-      classroomData.name, 
-      bookingData.date, 
+      classroomData.name,
+      bookingData.date,
       formatTime(bookingData.startsAt),
-      formatTime(bookingData.endsAt) 
+      formatTime(bookingData.endsAt)
     )
   )
 
@@ -1158,12 +1158,123 @@ export async function cancelBookingRequest(requestId, professorId = null) {
   }
 }
 
+export async function rescheduleBookingRequest(requestId,
+  { date, startTime, endTime } = {}, professorId = null) {
+  if (!requestId) {
+    throw new Error("ID della richiesta obbligatorio.");
+  }
+
+  const bookingRef = doc(db, "bookingRequest", requestId);
+  const bookingSnapshot = await getDoc(bookingRef);
+
+  if (!bookingSnapshot.exists()) {
+    throw new Error("Richiesta di prenotazione non trovata.");
+  }
+
+  const data = bookingSnapshot.data();
+
+  if (professorId && data.professor) {
+    const profId =
+      data.professor.id ||
+      (typeof data.professor === "string" ? data.professor : null);
+    if (profId && profId !== professorId) {
+      throw new Error("Non sei autorizzato a modificare questa richiesta.");
+    }
+  }
+
+  if (data.status !== "APPROVED") {
+    throw new Error("È possibile modificare solo prenotazioni approvate.");
+  }
+
+  if (!isFutureBooking(data)) {
+    throw new Error("Non è possibile modificare prenotazioni passate.");
+  }
+
+  validateBookingData({
+    ...data,
+    date,
+    startTime,
+    endTime,
+  });
+
+  const currentStartTime = formatTime(data.startsAt || data.startTime);
+  const currentEndTime = formatTime(data.endsAt || data.endTime);
+
+  if (
+    data.date === date &&
+    currentStartTime === startTime &&
+    currentEndTime === endTime
+  ) {
+    throw new Error(
+      "Seleziona una nuova data o un nuovo orario rispetto alla prenotazione attuale."
+    );
+  }
+
+  const resolvedClassroomId =
+    typeof data.classroom === "string" ? data.classroom : data.classroom?.id;
+  const classroomRef =
+    typeof data.classroom === "string"
+      ? doc(db, "classrooms", data.classroom)
+      : data.classroom;
+
+  const conflicts = await findOverlappingApprovedBookings({
+    classroomRef,
+    date,
+    candidateBooking: {
+      id: requestId,
+      classroom: resolvedClassroomId,
+      date,
+      startTime,
+      endTime,
+    },
+    excludeId: requestId,
+  });
+
+  if (conflicts.length > 0) {
+    const occupiedSlots = [
+      ...new Set(conflicts.map(formatSlot).filter(Boolean)),
+    ];
+    if (occupiedSlots.length > 0) {
+      const slotLabel =
+        occupiedSlots.length === 1
+          ? `nella fascia oraria ${occupiedSlots[0]}`
+          : `nelle fasce orarie ${occupiedSlots.join(", ")}`;
+      throw new Error(
+        `Modifica non consentita: l'aula è già prenotata il ${date} ${slotLabel}.`
+      );
+    }
+    throw new Error(
+      `Modifica non consentita: l'aula è già prenotata il ${date} nella fascia oraria richiesta.`
+    );
+  }
+
+  const startsAt = Timestamp.fromDate(toRomeDate(date, startTime));
+  const endsAt = Timestamp.fromDate(toRomeDate(date, endTime));
+
+  await updateDoc(bookingRef, {
+    date,
+    startsAt,
+    endsAt,
+    status: "PENDING",
+  });
+
+  return {
+    id: requestId,
+    date,
+    startTime,
+    endTime,
+    startsAt,
+    endsAt,
+    status: "PENDING",
+  };
+}
+
 function normalizeClassroomIds(classroomIds, classroomId) {
   const rawList = Array.isArray(classroomIds)
     ? classroomIds
     : classroomId
-    ? [classroomId]
-    : [];
+      ? [classroomId]
+      : [];
 
   return [
     ...new Set(
@@ -1400,8 +1511,8 @@ export async function bulkCancelClassroomBookings({
       group.professorRef && typeof group.professorRef === "object"
         ? group.professorRef
         : group.professorId
-        ? doc(db, "users", group.professorId)
-        : null;
+          ? doc(db, "users", group.professorId)
+          : null;
 
     if (!profRef) {
       failedNotifications.push({
