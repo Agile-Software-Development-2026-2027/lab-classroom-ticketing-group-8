@@ -3,9 +3,16 @@ import { useAuth } from "../../contexts/useAuth";
 import {
   getProfessorBookingRequests,
   cancelBookingRequest,
+  rescheduleBookingRequest,
   isFutureBooking,
 } from "../../services/bookingService";
 import "./ProfessorBookingList.css";
+
+function getTomorrowDateString() {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return tomorrow.toISOString().split("T")[0];
+}
 
 const STATUS_LABELS = {
   PENDING: "In attesa",
@@ -29,6 +36,15 @@ export default function ProfessorBookingList() {
   const [confirmingCancelId, setConfirmingCancelId] = useState(null);
   const [processingCancelId, setProcessingCancelId] = useState(null);
   const [cancelFeedback, setCancelFeedback] = useState(null);
+  const [reschedulingId, setReschedulingId] = useState(null);
+  const [rescheduleForm, setRescheduleForm] = useState({
+    date: "",
+    startTime: "",
+    endTime: "",
+  });
+  const [processingRescheduleId, setProcessingRescheduleId] = useState(null);
+
+  const minRescheduleDate = getTomorrowDateString();
 
   useEffect(() => {
     let isMounted = true;
@@ -87,6 +103,47 @@ export default function ProfessorBookingList() {
     }
   }
 
+  function handleStartReschedule(request) {
+    setConfirmingCancelId(null);
+    setCancelFeedback(null);
+    setReschedulingId(request.id);
+    setRescheduleForm({
+      date: request.date || "",
+      startTime: request.startTime || "",
+      endTime: request.endTime || "",
+    });
+  }
+
+  async function handleConfirmReschedule(event, requestId) {
+    event.preventDefault();
+    try {
+      setProcessingRescheduleId(requestId);
+      setCancelFeedback(null);
+      const updated = await rescheduleBookingRequest(
+        requestId,
+        rescheduleForm,
+        user?.uid
+      );
+      setRequests((prev) =>
+        prev.map((r) => (r.id === requestId ? { ...r, ...updated } : r))
+      );
+      setReschedulingId(null);
+      setCancelFeedback({
+        type: "success",
+        message:
+          "Modifica inviata con successo! La prenotazione è tornata in attesa di approvazione.",
+      });
+    } catch (err) {
+      setCancelFeedback({
+        type: "error",
+        message:
+          err.message || "Impossibile modificare la data o l'orario della prenotazione.",
+      });
+    } finally {
+      setProcessingRescheduleId(null);
+    }
+  }
+
   return (
     <div className="ur-professor-bookings-section">
       <div className="ur-professor-bookings-header">
@@ -137,6 +194,8 @@ export default function ProfessorBookingList() {
             const canCancel =
               (statusKey === "PENDING" || statusKey === "APPROVED") &&
               isFutureBooking(request);
+            const canReschedule =
+              statusKey === "APPROVED" && isFutureBooking(request);
 
             return (
               <li key={request.id} className="ur-request-card">
@@ -186,7 +245,7 @@ export default function ProfessorBookingList() {
                   )}
                 </div>
 
-                {canCancel && (
+                {(canCancel || canReschedule) && (
                   <div className="ur-cancel-section">
                     {confirmingCancelId === request.id ? (
                       <div
@@ -224,18 +283,126 @@ export default function ProfessorBookingList() {
                           </button>
                         </div>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="ur-btn-cancel-request"
-                        disabled={processingCancelId !== null}
-                        onClick={() => {
-                          setConfirmingCancelId(request.id);
-                          setCancelFeedback(null);
-                        }}
+                    ) : reschedulingId === request.id ? (
+                      <form
+                        className="ur-reschedule-form"
+                        onSubmit={(event) =>
+                          handleConfirmReschedule(event, request.id)
+                        }
                       >
-                        Cancella prenotazione
-                      </button>
+                        <div className="ur-reschedule-fields">
+                          <div className="ur-reschedule-field">
+                            <label htmlFor={`reschedule-date-${request.id}`}>
+                              Nuova data
+                            </label>
+                            <input
+                              id={`reschedule-date-${request.id}`}
+                              type="date"
+                              min={minRescheduleDate}
+                              required
+                              value={rescheduleForm.date}
+                              onChange={(event) =>
+                                setRescheduleForm((prev) => ({
+                                  ...prev,
+                                  date: event.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <div className="ur-reschedule-field">
+                            <label htmlFor={`reschedule-start-${request.id}`}>
+                              Nuova ora inizio
+                            </label>
+                            <input
+                              id={`reschedule-start-${request.id}`}
+                              type="time"
+                              required
+                              value={rescheduleForm.startTime}
+                              onChange={(event) =>
+                                setRescheduleForm((prev) => ({
+                                  ...prev,
+                                  startTime: event.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+
+                          <div className="ur-reschedule-field">
+                            <label htmlFor={`reschedule-end-${request.id}`}>
+                              Nuova ora fine
+                            </label>
+                            <input
+                              id={`reschedule-end-${request.id}`}
+                              type="time"
+                              required
+                              value={rescheduleForm.endTime}
+                              onChange={(event) =>
+                                setRescheduleForm((prev) => ({
+                                  ...prev,
+                                  endTime: event.target.value,
+                                }))
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="ur-reschedule-actions">
+                          <button
+                            type="submit"
+                            className="ur-btn-save-reschedule"
+                            disabled={processingRescheduleId === request.id}
+                          >
+                            {processingRescheduleId === request.id
+                              ? "Salvataggio..."
+                              : "Salva modifica"}
+                          </button>
+                          <button
+                            type="button"
+                            className="ur-btn-dismiss-cancel"
+                            disabled={processingRescheduleId === request.id}
+                            onClick={() => {
+                              setReschedulingId(null);
+                              setCancelFeedback(null);
+                            }}
+                          >
+                            Annulla
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="ur-card-actions">
+                        {canReschedule && (
+                          <button
+                            type="button"
+                            className="ur-btn-reschedule-request"
+                            disabled={
+                              processingCancelId !== null ||
+                              processingRescheduleId !== null
+                            }
+                            onClick={() => handleStartReschedule(request)}
+                          >
+                            Modifica data/orario
+                          </button>
+                        )}
+                        {canCancel && (
+                          <button
+                            type="button"
+                            className="ur-btn-cancel-request"
+                            disabled={
+                              processingCancelId !== null ||
+                              processingRescheduleId !== null
+                            }
+                            onClick={() => {
+                              setConfirmingCancelId(request.id);
+                              setReschedulingId(null);
+                              setCancelFeedback(null);
+                            }}
+                          >
+                            Cancella prenotazione
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
