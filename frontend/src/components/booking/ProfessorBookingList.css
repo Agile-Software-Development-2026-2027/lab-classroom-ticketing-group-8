@@ -219,18 +219,14 @@
 }
 
 .ur-reschedule-form {
-  background: #f8fafc;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
 .ur-reschedule-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
 }
 
@@ -247,11 +243,11 @@
 }
 
 .ur-reschedule-field input {
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   background: #ffffff;
 }
 
@@ -264,7 +260,9 @@
 .ur-reschedule-actions {
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
+  margin-top: 4px;
 }
 
 .ur-btn-save-reschedule {
@@ -287,4 +285,81 @@
 .ur-btn-save-reschedule:disabled {
   opacity: 0.7;
   cursor: not-allowed;
+}
+
+.ur-toast-container {
+  position: fixed;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  width: min(92vw, 560px);
+  pointer-events: none;
+}
+
+.ur-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14);
+  pointer-events: auto;
+}
+
+.ur-toast-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  padding: 0 4px;
+  cursor: pointer;
+  opacity: 0.75;
+}
+
+.ur-toast-close:hover {
+  opacity: 1;
+}
+
+.ur-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 1100;
+}
+
+.ur-modal-dialog {
+  width: 100%;
+  max-width: 460px;
+  background: #ffffff;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.2);
+  padding: 22px;
+}
+
+.ur-modal-header {
+  margin-bottom: 16px;
+}
+
+.ur-modal-header h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.ur-modal-subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: #64748b;
+}
+
+.ur-modal-error {
+  margin-bottom: 14px;
 }
