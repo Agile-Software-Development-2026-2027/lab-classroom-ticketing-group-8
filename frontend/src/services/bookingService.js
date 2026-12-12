@@ -17,6 +17,7 @@ import { db } from "../firebase/client";
 import { sendEmailService, sendBulkCancellationEmail } from "./emailService";
 import RejectionTemplate from "../data/RejectionTempate";
 import AcceptanceTemplate from "../data/AcceptanceTemplate";
+import CancellationTemplate from "../data/CancellationTemplate";
 
 function formatTime(val) {
   if (!val) return "";
@@ -921,7 +922,6 @@ export async function approveBookingRequest(requestId) {
     // Conserviamo il comportamento precedente se il rifiuto automatico fallisce.
   }
 
-
 }
 
 export async function rejectBookingRequest(requestId, rejectReason) {
@@ -1114,6 +1114,48 @@ export async function cancelBookingRequest(requestId, professorId = null) {
   }
 
   await deleteDoc(bookingRef);
+
+  if (import.meta.env.VITE_EMAILJS_IS_ACTIVE !== "true") {
+    return;
+  }
+
+  try {
+    const professorRef = typeof data.professor === "string"
+      ? doc(db, "users", resolveRefId(data.professor))
+      : data.professor;
+    const professorSnapshot = await getDoc(professorRef);
+    if (!professorSnapshot.exists()) {
+      throw new Error("Professore non trovato.");
+    }
+    const professorData = professorSnapshot.data();
+    if (!professorData.contactEmail) {
+      throw new Error("Indirizzo email del professore mancante.");
+    }
+
+    const classroomRef = typeof data.classroom === "string"
+      ? doc(db, "classrooms", resolveRefId(data.classroom))
+      : data.classroom;
+    const classroomSnapshot = await getDoc(classroomRef);
+    if (!classroomSnapshot.exists()) {
+      throw new Error("Aula non trovata.");
+    }
+
+    const classroomData = classroomSnapshot.data();
+    await sendEmailService(
+      professorData.contactEmail,
+      import.meta.env.VITE_EMAILJS_CANCELLATION_SUBJECT,
+      CancellationTemplate(
+        data.professorName,
+        classroomData.name,
+        data.date,
+        formatTime(data.startsAt || data.startTime),
+        formatTime(data.endsAt || data.endTime)
+      )
+    );
+  } catch (error) {
+    // La prenotazione è già stata cancellata. Registriamo solo l'errore della notifica.
+    console.warn("Invio della conferma di cancellazione non riuscito.", error);
+  }
 }
 
 export async function rescheduleBookingRequest(requestId,
