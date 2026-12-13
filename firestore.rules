@@ -325,8 +325,9 @@ service cloud.firestore {
           )
         );
 
-      // Regole amministrative delle prenotazioni esistenti.
-      allow update: if isAdmin()
+      // Regole di aggiornamento delle prenotazioni esistenti (Admin e Professore - Story 36).
+      allow update: if (
+        isAdmin()
         && isAssignedDepartment(resource.data.department)
         && isValidBookingData()
         && (
@@ -357,7 +358,26 @@ service cloud.firestore {
               'cancellationReason'
             ])
           )
-        );
+        )
+      ) || (
+        isProfessor()
+        && resource.data.professor ==
+          /databases/$(database)/documents/users/$(request.auth.uid)
+        && resource.data.status == 'APPROVED'
+        && resource.data.startsAt > request.time
+        && isValidBookingData()
+        && isValidUniversityHours()
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.startsAt > request.time
+        && request.resource.data.diff(
+          resource.data
+        ).affectedKeys().hasOnly([
+          'date',
+          'startsAt',
+          'endsAt',
+          'status'
+        ])
+      );
 
       allow delete: if isProfessor()
         && resource.data.professor ==
